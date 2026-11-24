@@ -80,6 +80,7 @@ class TokenAuth(httpx.Auth):
                 store=self.store,
                 app_name=self.app_name,
                 timeout=self.timeout,
+                identity=self.identity,
             )
         except Exception as e:
             raise AuthError(f"Could not generate a new token. Error: {e}")
@@ -173,6 +174,7 @@ class TokenAuth(httpx.Auth):
                 store=self.store,
                 app_name=self.app_name,
                 timeout=self.timeout,
+                identity=self.identity,
             )
         except Exception as e:
             raise AuthError(f"Could not generate a new token. Error: {e}")
