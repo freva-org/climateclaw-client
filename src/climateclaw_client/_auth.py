@@ -1,13 +1,11 @@
 import logging
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Literal
 
 import httpx
 from py_oidc_auth_client import (  # type: ignore
     AuthError,
     AuthIdentity,
-    DeviceCode,
-    DeviceFlow,
     Grant,
     StoreEntry,
     Token,
@@ -42,7 +40,7 @@ class TokenAuth(httpx.Auth):
         store_path: str | Path | None = None,
         timeout: float = DEFAULT_AUTH_TIMEOUT,
         app_name: str = "climateclaw-client",
-        backend: str = "oidc",
+        backend: Literal["py-oidc-auth", "oidc"] = "oidc",
         interactive: bool = True,
     ):
         """Initializes TokenAuth with base URL and token store configuration.
@@ -57,12 +55,12 @@ class TokenAuth(httpx.Auth):
         """
         self.base_url: httpx.URL = base_url
         self.app_name: str = app_name
-        self.timeout: float = timeout
+        self.timeout: int = int(timeout)
         self.identity: AuthIdentity = AuthIdentity(
             host=f"{self.base_url}/api/freva-nextgen",
             backend=backend,
             grant=Grant.DEVICE_CODE,
-            scopes=["openid"],
+            scopes=("openid",),
         )
         self.store: TokenStore = TokenStore(app_name=app_name, path=store_path)
         self.store_path: str | Path = (
@@ -85,13 +83,24 @@ class TokenAuth(httpx.Auth):
         except Exception as e:
             raise AuthError(f"Could not generate a new token. Error: {e}")
 
+    def _authenticate_if_interactive(self) -> Token:
+        """Generates a new token if in interactive environment, otherwise raises an AuthError."""
+        if self._interactive:
+            self.token = self._authenticate()
+            self.store_entry = self.store.put(identity=self.identity, token=self.token)
+        else:
+            raise AuthError(
+                "Refresh token has expired. New one can only be generated in interactive mode."
+            ) from None
+        return self.token
+
     def _update_token_or_store(self) -> None:
         """Updates the token store with the current auth token."""
         store_entry = self.store.get_entry(self.identity)
         if store_entry and not self.token:
             self.store_entry = store_entry
             self.token = store_entry.token
-        else:
+        elif self.token:
             self.store_entry = self.store.put(identity=self.identity, token=self.token)
 
     def _validate_token_store(self) -> TokenStore:
@@ -120,6 +129,17 @@ class TokenAuth(httpx.Auth):
         self.store = self._validate_token_store()
         if self.store_entry:
             if self.store_entry.expired():
+                logger.debug(
+                    "Both auth and refresh token expired. Prompting user to log in to generate new token."
+                )
+                self.token = self._authenticate_if_interactive()
+            elif self.store_entry.usefulness() == 1:
+                logger.debug(
+                    "Freva auth token expired. Using refresh token to generate new token and updating token store."
+                )
+                self.token = self._authenticate()
+                self.store_entry = self.store.put(identity=self.identity, token=self.token)
+            else:
                 if self._interactive:
                     logger.debug(
                         "Both auth and refresh token expired. Prompting user to log in to generate new token."
@@ -130,15 +150,14 @@ class TokenAuth(httpx.Auth):
                     raise AuthError(
                         "Refresh token has expired. New one can only be generated in interactive mode."
                     ) from None
-            elif self.store_entry.usefulness() == 1:
-                logger.debug(
-                    "Freva auth token expired. Using refresh token to generate new token and updating token store."
-                )
-                self.token = self._authenticate()
-                self.store_entry = self.store.put(identity=self.identity, token=self.token)
+        else:
+            logger.debug(
+                "No token found in token store. Prompting user to log in to generate new token."
+            )
+            self.token = self._authenticate_if_interactive()
         return self.token
 
-    def get_auth_headers(self) -> Dict[str, str]:
+    def get_auth_headers(self) -> Dict[str, str] | None:
         """Gets the authentication headers for HTTP requests.
 
         Returns:
@@ -166,7 +185,7 @@ class TokenAuth(httpx.Auth):
             request.headers.update(self.get_auth_headers())
             yield request
 
-    async def _async_authenticate(self) -> Token | tuple[DeviceFlow, DeviceCode]:
+    async def _async_authenticate(self) -> Token:
         """Authenticates asynchronously with the OIDC provider and returns a new token."""
         try:
             return await authenticate_async(
@@ -178,6 +197,19 @@ class TokenAuth(httpx.Auth):
             )
         except Exception as e:
             raise AuthError(f"Could not generate a new token. Error: {e}")
+
+    async def _async_authenticate_if_interactive(self) -> Token:
+        if self._interactive:
+            logger.debug(
+                "No token found in token store. Prompting user to log in to generate new token."
+            )
+            self.token = await self._async_authenticate()
+            self.store_entry = self.store.put(identity=self.identity, token=self.token)
+        else:
+            raise AuthError(
+                "No token found in token store. New one can only be generated in interactive mode."
+            ) from None
+        return self.token
 
     async def _async_validate_token_store(self) -> TokenStore:
         """Validates and initializes the token store."""
@@ -205,25 +237,36 @@ class TokenAuth(httpx.Auth):
         self.store = await self._async_validate_token_store()
         if self.store_entry:
             if self.store_entry.expired():
-                if self._interactive:
-                    logger.debug(
-                        "Both auth and refresh token expired. Prompting user to log in to generate new token."
-                    )
-                    self.token = await self._async_authenticate()
-                    self.store_entry = self.store.put(identity=self.identity, token=self.token)
-                else:
-                    raise AuthError(
-                        "Refresh token has expired. New one can only be generated in interactive mode."
-                    ) from None
+                logger.debug(
+                    "Both auth and refresh token expired. Prompting user to log in to generate new token."
+                )
+                self.token = await self._async_authenticate_if_interactive()
             elif self.store_entry.usefulness() == 1:
                 logger.debug(
                     "Freva auth token expired. Using refresh token to generate new token and updating token store."
                 )
                 self.token = await self._async_authenticate()
                 self.store_entry = self.store.put(identity=self.identity, token=self.token)
+            else:
+                if self._interactive:
+                    logger.debug(
+                        "Both auth and refresh token expired. Prompting user to log in to generate new token."
+                    )
+                    self.token = self._authenticate()
+                    self.store_entry = self.store.put(identity=self.identity, token=self.token)
+                else:
+                    raise AuthError(
+                        "Refresh token has expired. New one can only be generated in interactive mode."
+                    ) from None
+        else:
+            logger.debug(
+                "No token found in token store. Prompting user to log in to generate new token."
+            )
+            self.token = await self._async_authenticate_if_interactive()
+
         return self.token
 
-    async def async_get_auth_headers(self) -> Dict[str, str]:
+    async def async_get_auth_headers(self) -> Dict[str, str] | None:
         """Gets the authentication headers for HTTP requests.
 
         Returns:
