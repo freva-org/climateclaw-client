@@ -46,7 +46,7 @@ def default_store_path() -> str:
 @pytest.fixture
 def prepare_identity(base_url) -> auth.AuthIdentity:
     return auth.AuthIdentity(
-        host=str(base_url),
+        host=f"{base_url}/api/freva-nextgen",
         backend="oidc",
         grant=auth.Grant.DEVICE_CODE,
         scopes=["openid"],
@@ -54,7 +54,7 @@ def prepare_identity(base_url) -> auth.AuthIdentity:
 
 
 @pytest.fixture
-def mock_token_store(mocker, default_store_path):
+def mock_token_store(mocker: MockerFixture, default_store_path):
     """Mock TokenStore class with sensible defaults."""
     mock_cls = mocker.patch.object(auth, "TokenStore", spec=True)
     mock_instance = mock_cls.return_value
@@ -101,8 +101,8 @@ def token_store_entry(request, prepare_identity):
 
 
 @pytest.fixture(
-    params=[[True, None], [True, "/path/to/token.json"], [False, None]],
-    ids=["no_store_path", "custom_store_path", "no_initial_token"],
+    params=[[2, None], [2, "/path/to/token.json"], [0, None], [1, None]],
+    ids=["no_store_path", "custom_store_path", "no_initial_token", "token_expired"],
 )
 def token_auth_instance(request, base_url, mock_token_store, token_store_entry):
     """
@@ -112,12 +112,13 @@ def token_auth_instance(request, base_url, mock_token_store, token_store_entry):
     - no_store_path: no custom token store path, uses default
     - custom_store_path: explicit token store path
     - no_initial_token: no token pre-set
+    - token_expired: token is expired
     """
-    token_set, token_store_path = request.param
+    token_set, store_path = request.param
     _, mock_instance = mock_token_store
 
-    if token_store_path:
-        mock_instance.path = token_store_path
+    if store_path:
+        mock_instance.path = store_path
 
     # Configure mock to return token data based on token_store_entry
     mock_instance.get.return_value = token_store_entry.token if token_store_entry else None
@@ -126,7 +127,7 @@ def token_auth_instance(request, base_url, mock_token_store, token_store_entry):
 
     token_auth = auth.TokenAuth(
         base_url=base_url,
-        store_path=token_store_path,
+        store_path=store_path,
         timeout=10,
         app_name="auth-test",
         backend="oidc",
@@ -134,6 +135,11 @@ def token_auth_instance(request, base_url, mock_token_store, token_store_entry):
     token_auth.store_entry = token_store_entry
     if not token_set:
         token_auth.token = None
+    elif token_set == 1:
+        token_auth.token = make_oidc_token(
+            expires=datetime.now() - timedelta(weeks=1),
+            refresh_expires=datetime.now() - timedelta(days=1),
+        )
 
     return token_auth
 
@@ -154,7 +160,7 @@ def test_token_auth_init(token_auth_instance, mock_token_store):
     # TokenStore should be instantiated with correct app_name
     assert all(call[1]["app_name"] == "auth-test" for call in mock_cls.call_args_list)
 
-    # Check token_store_path is set correctly on the instance
+    # Check store_path is set correctly on the instance
     assert token_auth_instance.store_path == mock_instance.path
 
 
@@ -163,7 +169,9 @@ def test_token_auth_init(token_auth_instance, mock_token_store):
 # =============================================================================
 
 
-def test_authenticate_calls_oidc_client(token_auth_instance, mock_token_store, mocker, base_url):
+def test_authenticate_calls_oidc_client(
+    mock_token_store, token_auth_instance: auth.TokenAuth, mocker: MockerFixture, base_url
+):
     """Test _authenticate calls the py_oidc_auth_client.authenticate function correctly."""
     _, mock_instance = mock_token_store
     mocked_authenticate = mocker.patch.object(auth, "authenticate")
@@ -175,12 +183,13 @@ def test_authenticate_calls_oidc_client(token_auth_instance, mock_token_store, m
         store=mock_instance,
         app_name="auth-test",
         timeout=10,
+        identity=token_auth_instance.identity,
     )
 
 
 @pytest.mark.asyncio
 async def test_async_authenticate_calls_oidc_client(
-    mocker: MockerFixture, token_auth_instance, mock_token_store, base_url
+    mocker: MockerFixture, token_auth_instance: auth.TokenAuth, mock_token_store, base_url
 ):
     """Test _async_authenticate calls the py_oidc_auth_client.authenticate function correctly."""
     _, mock_instance = mock_token_store
@@ -192,6 +201,7 @@ async def test_async_authenticate_calls_oidc_client(
         store=mock_instance,
         app_name="auth-test",
         timeout=10,
+        identity=token_auth_instance.identity,
     )
 
 
@@ -200,27 +210,44 @@ async def test_async_authenticate_calls_oidc_client(
 # =============================================================================
 
 
-def test_update_token_or_store(token_auth_instance, mock_token_store, prepare_identity):
+@pytest.mark.parametrize(
+    "tokenauth_has_token",
+    [False, True],
+)
+def test_update_token_or_store(
+    token_auth_instance: auth.TokenAuth, mock_token_store, prepare_identity, tokenauth_has_token
+):
     """Test _update_token_or_store syncs token with token store correctly."""
     _, mock_instance = mock_token_store
     identity = prepare_identity
 
-    # Start with no auth token
-    token_auth_instance.token = None
+    # set TokenAuth initial token if flag tokenauth_has_token is True
+    if tokenauth_has_token:
+        init_token = auth.Token(
+            **make_oidc_token(
+                expires=datetime.today() + timedelta(days=1),
+                refresh_expires=datetime.today() + timedelta(weeks=1),
+            )
+        )
+    else:
+        init_token = None
+    token_auth_instance.token = init_token
     token_auth_instance._update_token_or_store()
 
     # Check behavior based on whether store has a token
     stored_token = mock_instance.get(identity)
 
-    if stored_token:
+    if stored_token and not tokenauth_has_token:
         # If store has token and token was None, token should be updated from store
         assert token_auth_instance.token == stored_token
-    else:
+    elif not stored_token and tokenauth_has_token:
         # If store has no token, token should be written to store
-        mock_instance.put.assert_called_once_with(identity=identity, token=None)
+        mock_instance.put.assert_called_once_with(identity=identity, token=init_token)
 
 
-def test_validate_token_store(token_auth_instance, mock_token_store, mocker, prepare_identity):
+def test_validate_token_store(
+    token_auth_instance, mock_token_store, mocker: MockerFixture, prepare_identity
+):
     """Test _validate_token_store loads token from store or triggers authentication."""
     _, mock_instance = mock_token_store
     mocked_authenticate = mocker.patch.object(auth.TokenAuth, "_authenticate")
@@ -234,11 +261,11 @@ def test_validate_token_store(token_auth_instance, mock_token_store, mocker, pre
     token_auth_instance._validate_token_store()
 
     # Check the correct branch was taken based on stored token state
-    if store_entry:
+    if store_entry and not token_auth_instance.token:
         # Token in store, no token initially -> should load from store
         assert token_auth_instance.token == store_entry.token
         mocked_authenticate.assert_not_called()
-    else:
+    elif not store_entry and not token_auth_instance.token:
         # No token in store, no auth_token initially -> should call _authenticate
         mocked_authenticate.assert_called_once()
 
@@ -255,7 +282,7 @@ def test_validate_token_no_token_non_interactive_raises(
     if not (stored_token or token_auth_instance.token):
         with pytest.raises(
             auth.AuthError,
-            match=r"Token store does not contain token for.*. New token can only be generated in interactive mode.",
+            match="New token can only be generated in interactive mode.",
         ):
             token_auth_instance._validate_token_store()
 
@@ -279,12 +306,12 @@ async def test_async_validate_token_store(
     await token_auth_instance._async_validate_token_store()
 
     # Check the correct branch was taken based on stored token state
-    if store_entry:
+    if store_entry and not token_auth_instance.token:
         # Token in store, no token initially -> should load from store
         assert token_auth_instance.token == store_entry.token
         mocked_authenticate.assert_not_called()
-    else:
-        # No token in store, no token initially -> should call _authenticate
+    elif not store_entry and not token_auth_instance.token:
+        # No token in store, no token initially -> should call _async_authenticate
         mocked_authenticate.assert_called_once()
 
     # _update_token_or_store should always be called
@@ -293,7 +320,7 @@ async def test_async_validate_token_store(
 
 @pytest.mark.asyncio
 async def test_async_validate_token_no_token_non_interactive_raises(
-    token_auth_instance, mock_token_store, base_url
+    token_auth_instance: auth.TokenAuth, mock_token_store, base_url
 ):
     token_auth_instance._interactive = False
     _, mock_instance = mock_token_store
@@ -301,13 +328,13 @@ async def test_async_validate_token_no_token_non_interactive_raises(
     if not (stored_token or token_auth_instance.token):
         with pytest.raises(
             auth.AuthError,
-            match=r"Token store does not contain token for.*. New token can only be generated in interactive mode.",
+            match="New token can only be generated in interactive mode.",
         ):
             await token_auth_instance._async_validate_token_store()
 
 
 def test_validate_token_refreshes_expired_tokens(
-    token_auth_instance, mock_token_store, mocker, token_store_entry
+    token_auth_instance, mock_token_store, mocker: MockerFixture, token_store_entry
 ):
     """Test _validate_token refreshes tokens when expired and raises on invalid refresh tokens."""
     _, mock_instance = mock_token_store
@@ -348,8 +375,7 @@ def test_validate_token_refreshes_expired_tokens(
             "Freva auth token expired. Using refresh token to generate new token and updating token store."
         )
         mocked_authenticate.assert_called_once()
-        # Original token validation + new token storage = 2 put calls
-        assert mock_instance.put.call_count == 2
+        mock_instance.put.assert_called_once()
     else:
         # Both tokens valid -> should return stored token
         returned_token = token_auth_instance._validate_token()
@@ -399,8 +425,7 @@ async def test_async_validate_token_refreshes_expired_tokens(
             "Freva auth token expired. Using refresh token to generate new token and updating token store."
         )
         mocked_authenticate.assert_called_once()
-        # Original token validation + new token storage = 2 put calls
-        assert mock_instance.put.call_count == 2
+        mock_instance.put.assert_called_once()
     else:
         # Both tokens valid -> should return stored token
         returned_token = await token_auth_instance._async_validate_token()
@@ -409,7 +434,12 @@ async def test_async_validate_token_refreshes_expired_tokens(
 
 @pytest.mark.parametrize(argnames="interactive", argvalues=[True, False])
 def test_validate_token_raises_on_auth_failure(
-    token_auth_instance, mock_token_store, mocker, base_url, token_store_entry, interactive
+    token_auth_instance,
+    mock_token_store,
+    mocker: MockerFixture,
+    base_url,
+    token_store_entry,
+    interactive,
 ):
     """Test _validate_token raises AuthError when token refresh fails."""
     _, _ = mock_token_store
@@ -437,7 +467,7 @@ def test_validate_token_raises_on_auth_failure(
     elif refresh_expires_dt < now_dt and not token_auth_instance._interactive:
         with pytest.raises(
             auth.AuthError,
-            match="Refresh token has expired. New one can only be generated in interactive mode.",
+            match="New token can only be generated in interactive mode.",
         ):
             token_auth_instance._validate_token()
 
@@ -445,7 +475,7 @@ def test_validate_token_raises_on_auth_failure(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(argnames="interactive", argvalues=[True, False])
 async def test_async_validate_token_raises_on_auth_failure(
-    token_auth_instance, mock_token_store, mocker, token_store_entry, interactive
+    token_auth_instance, mock_token_store, mocker: MockerFixture, token_store_entry, interactive
 ):
     """Test _async_validate_token raises AuthError when token refresh fails."""
     _, _ = mock_token_store
@@ -473,7 +503,7 @@ async def test_async_validate_token_raises_on_auth_failure(
     elif refresh_expires_dt < now_dt and not token_auth_instance._interactive:
         with pytest.raises(
             auth.AuthError,
-            match="Refresh token has expired. New one can only be generated in interactive mode.",
+            match="New token can only be generated in interactive mode.",
         ):
             await token_auth_instance._async_validate_token()
 
@@ -484,7 +514,7 @@ async def test_async_validate_token_raises_on_auth_failure(
 
 
 def test_get_auth_headers(
-    token_auth_instance, mock_token_store, mocker, base_url, token_store_entry
+    token_auth_instance, mock_token_store, mocker: MockerFixture, base_url, token_store_entry
 ):
     """Test get_auth_headers returns correct headers and handles token refresh."""
     _, mock_instance = mock_token_store
@@ -512,7 +542,7 @@ def test_get_auth_headers(
         # Token expired -> should refresh and return headers
         auth_headers = token_auth_instance.get_auth_headers()
         mocked_authenticate.assert_called_once()
-        assert mock_instance.put.call_count == 2
+        mock_instance.put.assert_called_once()
         assert "Authorization" in auth_headers
         assert "Bearer" in auth_headers["Authorization"]
         assert token["access_token"] in auth_headers["Authorization"]
@@ -554,7 +584,7 @@ async def test_async_get_auth_headers(
         # Token expired -> should refresh and return headers
         auth_headers = await token_auth_instance.async_get_auth_headers()
         mocked_authenticate.assert_called_once()
-        assert mock_instance.put.call_count == 2
+        mock_instance.put.assert_called_once()
         assert "Authorization" in auth_headers
         assert "Bearer" in auth_headers["Authorization"]
         assert token["access_token"] in auth_headers["Authorization"]
@@ -571,7 +601,7 @@ async def test_async_get_auth_headers(
 # =============================================================================
 
 
-def test_sync_auth_flow_passes_through_non_401(mocker, httpx_mock: HTTPXMock):
+def test_sync_auth_flow_passes_through_non_401(mocker: MockerFixture, httpx_mock: HTTPXMock):
     """Test sync_auth_flow does not add auth headers for non-401 responses."""
     mocked_get_auth_headers = mocker.patch.object(auth.TokenAuth, "get_auth_headers")
     httpx_mock.add_response(status_code=200)
@@ -592,7 +622,7 @@ def test_sync_auth_flow_passes_through_non_401(mocker, httpx_mock: HTTPXMock):
 
 
 @pytest.mark.asyncio
-async def test_async_auth_flow_passes_through_non_401(mocker, httpx_mock: HTTPXMock):
+async def test_async_auth_flow_passes_through_non_401(mocker: MockerFixture, httpx_mock: HTTPXMock):
     """Test async_auth_flow does not add auth headers for non-401 responses."""
     mocked_get_auth_headers = mocker.patch.object(auth.TokenAuth, "async_get_auth_headers")
     httpx_mock.add_response(status_code=200)
@@ -612,7 +642,7 @@ async def test_async_auth_flow_passes_through_non_401(mocker, httpx_mock: HTTPXM
         assert "authorization" not in response.request.headers
 
 
-def test_sync_auth_flow_retry_on_401(mocker, httpx_mock: HTTPXMock):
+def test_sync_auth_flow_retry_on_401(mocker: MockerFixture, httpx_mock: HTTPXMock):
     """Test sync_auth_flow adds auth headers and retries on 401 responses."""
     mocked_get_auth_headers = mocker.patch.object(auth.TokenAuth, "get_auth_headers")
     mocked_get_auth_headers.return_value = {"Authorization": "Bearer XYZ"}
@@ -636,7 +666,7 @@ def test_sync_auth_flow_retry_on_401(mocker, httpx_mock: HTTPXMock):
 
 
 @pytest.mark.asyncio
-async def test_async_auth_flow_retry_on_401(mocker, httpx_mock: HTTPXMock):
+async def test_async_auth_flow_retry_on_401(mocker: MockerFixture, httpx_mock: HTTPXMock):
     """Test async_auth_flow adds auth headers and retries on 401 responses."""
     mocked_get_auth_headers = mocker.patch.object(auth.TokenAuth, "async_get_auth_headers")
     mocked_get_auth_headers.return_value = {"Authorization": "Bearer XYZ"}

@@ -47,7 +47,7 @@ class TokenAuth(httpx.Auth):
 
         Args:
             base_url: The base URL of the ClimateClaw API.
-            token_store_path: Optional path to the token store file.
+            store_path: Optional path to the token store file.
             timeout: Timeout in seconds for authentication requests.
             app_name: Application name for token storage identification.
             backend: Which provider backend drives the flow, ``"py-oidc-auth"`` or ``"oidc"``.
@@ -63,9 +63,7 @@ class TokenAuth(httpx.Auth):
             scopes=("openid",),
         )
         self.store: TokenStore = TokenStore(app_name=app_name, path=store_path)
-        self.store_path: str | Path = (
-            store_path or TokenStore(app_name=app_name, path=store_path).path
-        )
+        self.store_path: str | Path = self.store.path
         self.store_entry: StoreEntry | None = self.store.get_entry(self.identity)
         self.token: Token | None = self.store.get(self.identity)
         self._interactive = interactive
@@ -85,13 +83,13 @@ class TokenAuth(httpx.Auth):
 
     def _authenticate_if_interactive(self) -> Token:
         """Generates a new token if in interactive environment, otherwise raises an AuthError."""
+        self.token = None
+        self.store_entry = None
         if self._interactive:
             self.token = self._authenticate()
             self.store_entry = self.store.put(identity=self.identity, token=self.token)
         else:
-            raise AuthError(
-                "Refresh token has expired. New one can only be generated in interactive mode."
-            ) from None
+            raise AuthError("New token can only be generated in interactive mode.") from None
         return self.token
 
     def _update_token_or_store(self) -> None:
@@ -100,8 +98,16 @@ class TokenAuth(httpx.Auth):
         if store_entry and not self.token:
             self.store_entry = store_entry
             self.token = store_entry.token
-        elif self.token:
-            self.store_entry = self.store.put(identity=self.identity, token=self.token)
+        elif not store_entry and self.token:
+            store_entry = StoreEntry(identity=self.identity, token=self.token)
+            if not store_entry.expired():
+                self.store_entry = self.store.put(identity=self.identity, token=self.token)
+            else:
+                self.token = None
+                self.store_entry = None
+        else:
+            self.store_entry = store_entry
+            self.token = store_entry.token if store_entry else None
 
     def _validate_token_store(self) -> TokenStore:
         """Validates and initializes the token store."""
@@ -112,15 +118,9 @@ class TokenAuth(httpx.Auth):
             if store_entry:
                 self.token = store_entry.token
                 self.store_entry = store_entry
-            # if not in interactive mode, and no auth token set, raise AuthError
-            elif not self._interactive:
-                raise AuthError(
-                    "Token store does not contain token for current identity. New token can only be generated in interactive mode."
-                ) from None
-            # else start oidc device flow and prompt user to login
             else:
-                self.token = self._authenticate()
-                self.store_entry = self.store.put(identity=self.identity, token=self.token)
+                self.token = self._authenticate_if_interactive()
+
         self._update_token_or_store()
         return self.store
 
@@ -128,11 +128,8 @@ class TokenAuth(httpx.Auth):
         """Validates the current authentication token."""
         self.store = self._validate_token_store()
         if self.store_entry:
-            if self.store_entry.expired():
-                logger.debug(
-                    "Both auth and refresh token expired. Prompting user to log in to generate new token."
-                )
-                self.token = self._authenticate_if_interactive()
+            if self.store_entry.usefulness() == 2:
+                return self.store_entry.token
             elif self.store_entry.usefulness() == 1:
                 logger.debug(
                     "Freva auth token expired. Using refresh token to generate new token and updating token store."
@@ -140,16 +137,10 @@ class TokenAuth(httpx.Auth):
                 self.token = self._authenticate()
                 self.store_entry = self.store.put(identity=self.identity, token=self.token)
             else:
-                if self._interactive:
-                    logger.debug(
-                        "Both auth and refresh token expired. Prompting user to log in to generate new token."
-                    )
-                    self.token = self._authenticate()
-                    self.store_entry = self.store.put(identity=self.identity, token=self.token)
-                else:
-                    raise AuthError(
-                        "Refresh token has expired. New one can only be generated in interactive mode."
-                    ) from None
+                logger.debug(
+                    "Both auth and refresh token expired. Prompting user to log in to generate new token."
+                )
+                self.token = self._authenticate_if_interactive()
         else:
             logger.debug(
                 "No token found in token store. Prompting user to log in to generate new token."
@@ -199,6 +190,9 @@ class TokenAuth(httpx.Auth):
             raise AuthError(f"Could not generate a new token. Error: {e}")
 
     async def _async_authenticate_if_interactive(self) -> Token:
+        """Generates a new token if in interactive environment, otherwise raises an AuthError."""
+        self.token = None
+        self.store_entry = None
         if self._interactive:
             logger.debug(
                 "No token found in token store. Prompting user to log in to generate new token."
@@ -206,9 +200,7 @@ class TokenAuth(httpx.Auth):
             self.token = await self._async_authenticate()
             self.store_entry = self.store.put(identity=self.identity, token=self.token)
         else:
-            raise AuthError(
-                "No token found in token store. New one can only be generated in interactive mode."
-            ) from None
+            raise AuthError("New token can only be generated in interactive mode.") from None
         return self.token
 
     async def _async_validate_token_store(self) -> TokenStore:
@@ -219,16 +211,10 @@ class TokenAuth(httpx.Auth):
             # if auth token is not set, but token store contains correct token, update token from token store
             if store_entry:
                 self.token = store_entry.token
-                self.store_entry = self.store_entry
-            # if not in interactive mode, and no auth token set, raise AuthError
-            elif not self._interactive:
-                raise AuthError(
-                    "Token store does not contain token for current identity. New token can only be generated in interactive mode."
-                ) from None
-            # else start oidc device flow and prompt user to login
+                self.store_entry = store_entry
             else:
-                self.token = await self._async_authenticate()
-                self.store_entry = self.store.put(identity=self.identity, token=self.token)
+                self.token = await self._async_authenticate_if_interactive()
+
         self._update_token_or_store()
         return self.store
 
@@ -236,11 +222,8 @@ class TokenAuth(httpx.Auth):
         """Validates the current authentication token."""
         self.store = await self._async_validate_token_store()
         if self.store_entry:
-            if self.store_entry.expired():
-                logger.debug(
-                    "Both auth and refresh token expired. Prompting user to log in to generate new token."
-                )
-                self.token = await self._async_authenticate_if_interactive()
+            if self.store_entry.usefulness() == 2:
+                return self.store_entry.token
             elif self.store_entry.usefulness() == 1:
                 logger.debug(
                     "Freva auth token expired. Using refresh token to generate new token and updating token store."
@@ -248,16 +231,10 @@ class TokenAuth(httpx.Auth):
                 self.token = await self._async_authenticate()
                 self.store_entry = self.store.put(identity=self.identity, token=self.token)
             else:
-                if self._interactive:
-                    logger.debug(
-                        "Both auth and refresh token expired. Prompting user to log in to generate new token."
-                    )
-                    self.token = self._authenticate()
-                    self.store_entry = self.store.put(identity=self.identity, token=self.token)
-                else:
-                    raise AuthError(
-                        "Refresh token has expired. New one can only be generated in interactive mode."
-                    ) from None
+                logger.debug(
+                    "Both auth and refresh token expired. Prompting user to log in to generate new token."
+                )
+                self.token = await self._async_authenticate_if_interactive()
         else:
             logger.debug(
                 "No token found in token store. Prompting user to log in to generate new token."
