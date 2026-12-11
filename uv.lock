@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -429,7 +429,7 @@ requires-dist = [
     { name = "nest-asyncio" },
     { name = "pillow" },
     { name = "pre-commit", marker = "extra == 'testsite'" },
-    { name = "py-oidc-auth-client" },
+    { name = "py-oidc-auth-client", specifier = ">=2611.0.0" },
     { name = "pydantic" },
     { name = "pydata-sphinx-theme", marker = "extra == 'docs'", specifier = ">=0.7" },
     { name = "pytest", marker = "extra == 'testsite'" },
@@ -1254,7 +1254,7 @@ wheels = [
 
 [[package]]
 name = "py-oidc-auth-client"
-version = "2603.0.1"
+version = "2611.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -1262,9 +1262,9 @@ dependencies = [
     { name = "rich" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dd/fb/aca58df456a4eae0f97235b7666d79c3d341fe2793253320e3782f7ff306/py_oidc_auth_client-2603.0.1.tar.gz", hash = "sha256:85971187e8ca268e402a27d27d6c02f44f74a8765e68c54b6dafa3dbca7ea97a", size = 114004, upload-time = "2026-03-09T08:29:16.36Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/05/4d/f96f991dcc519f60af82a4909f3617a44d4cb0d538459bcf78d4eb5e96f3/py_oidc_auth_client-2611.0.0.tar.gz", hash = "sha256:e8849e6cc309a4778df202cc7b8e72f54bb37dde0cad3b7d6983e740663cc696", size = 58835, upload-time = "2026-11-27T05:14:37.075Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a0/a1/2299093f91e458750009d8bfd731376367a5d9e6ebe5672a3d6ecfc1e30f/py_oidc_auth_client-2603.0.1-py3-none-any.whl", hash = "sha256:f67f91ac31d50540968469f1fb6a997e0eb46cd806dca5a1f54cf027b4b91d63", size = 26101, upload-time = "2026-03-09T08:29:15.06Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/fa/b5b7915c1bb20d76f60dc0b4b33b295b192690221a4d3987b3649df6e9fc/py_oidc_auth_client-2611.0.0-py3-none-any.whl", hash = "sha256:30f8fad210ed9537a5b79e520684f79e18291e8c7fdab1518fd88367cd3a2eea", size = 61503, upload-time = "2026-11-27T05:14:35.9Z" },
 ]
 
 [[package]]
