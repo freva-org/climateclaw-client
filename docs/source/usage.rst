@@ -17,7 +17,7 @@ The library provides two client classes: ``ClimateClaw`` for synchronous operati
 
     cc = ClimateClaw(
         base_url="https://your-climate-claw-backend.com",
-        token_store_path="~/.cache/climateclaw-client/token-store.json",
+        store_path="~/.cache/climateclaw-client/token-store.json",
         follow_redirects=True,
         timeout=30.0,
         max_retries=3,
@@ -31,7 +31,7 @@ The library provides two client classes: ``ClimateClaw`` for synchronous operati
 
     cc = AsyncClimateClaw(
         base_url="https://your-climate-claw-backend.com",
-        token_store_path="~/.cache/climateclaw-client/token-store.json",
+        store_path="~/.cache/climateclaw-client/token-store.json",
         follow_redirects=True,
         timeout=30.0,
         max_retries=3,
@@ -49,7 +49,7 @@ The client accepts the following configuration parameters:
 +======================+===============================+=====================+==========================================================+
 | ``base_url``         | str/URL                       | **Required**        | Base URL of the ClimateClaw backend                      |
 +----------------------+-------------------------------+---------------------+----------------------------------------------------------+
-| ``token_store_path`` | str                           | ``""``              | Path to store OIDC tokens                                |
+| ``store_path`` | str                           | ``""``              | Path to store OIDC tokens                                |
 +----------------------+-------------------------------+---------------------+----------------------------------------------------------+
 | ``follow_redirects`` | bool                          | ``True``            | Whether to follow HTTP redirects                         |
 +----------------------+-------------------------------+---------------------+----------------------------------------------------------+
@@ -92,7 +92,7 @@ Both clients use OIDC authentication. Call ``authenticate()`` (or ``await authen
 
     asyncio.run(main())
 
-This will open a browser window for authentication and store the tokens in the configured ``token_store_path``.
+This will open a browser window for authentication and store the tokens in the configured ``store_path``.
 
 
 Working with Models
@@ -491,7 +491,7 @@ This is useful when integrating with async frameworks like FastAPI, Quart, or an
         # Initialize the async client
         cc = AsyncClimateClaw(
             base_url="https://your-climate-claw-backend.com",
-            token_store_path="~/.cache/climateclaw-client/token-store.json",
+            store_path="~/.cache/climateclaw-client/token-store.json",
         )
 
         # Authenticate

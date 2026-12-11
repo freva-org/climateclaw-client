@@ -40,7 +40,7 @@ Basic Usage Example
     # Create a client instance
     cc = ClimateClaw(
         base_url="https://your-climate-claw-backend.com",
-        token_store_path="~/.cache/climateclaw-client/token-store.json",
+        store_path="~/.cache/climateclaw-client/token-store.json",
     )
 
     # Authenticate with the backend
@@ -84,7 +84,7 @@ Asynchronous Client Example
         # Create an async client instance
         client = AsyncClimateClaw(
             base_url="https://your-climate-claw-backend.com",
-            token_store_path="~/.cache/climateclaw-client/token-store.json",
+            store_path="~/.cache/climateclaw-client/token-store.json",
         )
 
         # Authenticate with the backend
