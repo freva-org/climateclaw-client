@@ -52,7 +52,7 @@ from climateclaw_client.client import ClimateClaw
 # Create a client instance
 cc = ClimateClaw(
     base_url="https://your-climate-claw-backend.com",
-    token_store_path="~/.cache/climateclaw-client/token-store.json",  # Optional: path to store auth tokens
+    store_path="~/.cache/climateclaw-client/token-store.json",  # Optional: path to store auth tokens
 )
 
 # Authenticate with the backend (triggers OIDC flow)
@@ -272,7 +272,7 @@ async def main():
     # Create an async client instance
     cc = AsyncClimateClaw(
         base_url="https://your-climate-claw-backend.com",
-        token_store_path="~/.cache/climateclaw-client/token-store.json",
+        store_path="~/.cache/climateclaw-client/token-store.json",
     )
 
     # Authenticate with the backend
@@ -313,7 +313,7 @@ asyncio.run(main())
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `base_url` | str/URL | Required | Base URL of the ClimateClaw backend |
-| `token_store_path` | str | "" | Path to store OIDC tokens |
+| `store_path` | str | "" | Path to store OIDC tokens |
 | `follow_redirects` | bool | True | Whether to follow HTTP redirects |
 | `timeout` | float | 30.0 | Request timeout in seconds |
 | `max_retries` | int | 3 | Maximum retry attempts for failed requests |
