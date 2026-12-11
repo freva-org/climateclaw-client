@@ -36,7 +36,7 @@ def create_client(mocker: MockerFixture, base_url, mock_request):
 
         defaults = {
             "base_url": base_url,
-            "token_store_path": "",
+            "store_path": "",
             "http_client": http_client,
             "max_retries": 0,
         }

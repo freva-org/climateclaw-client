@@ -32,7 +32,7 @@ def base_client_config(base_url):
     return {
         "version": "1.0.0",
         "base_url": base_url,
-        "token_store_path": "/path/to/token/store.json",
+        "store_path": "/path/to/token/store.json",
         "follow_redirects": True,
         "max_retries": 5,
         "timeout": 0.5,
@@ -105,7 +105,7 @@ class TestBaseClient:
         # because the auth token is cached, the underlying TokenAuth should only be called once.
         mocked_token_auth.assert_called_once_with(
             base_url=base_client.auth_url,
-            store_path=base_client._token_store_path,
+            store_path=base_client._store_path,
             interactive=True,
         )
 
