@@ -38,7 +38,7 @@ def create_async_client(mocker: MockerFixture, base_url, mock_request):
 
         defaults = {
             "base_url": base_url,
-            "token_store_path": "",
+            "store_path": "",
             "max_retries": 0,
         }
         defaults.update(kwargs)
