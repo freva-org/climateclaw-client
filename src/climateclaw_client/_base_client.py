@@ -44,7 +44,7 @@ class BaseClient(Generic[_HttpxClientT]):
     base_url: httpx.URL
     follow_redirects: bool
     max_retries: int
-    timeout: float
+    timeout: int
     store_path: str
     auth_url: httpx.URL
 
@@ -56,7 +56,7 @@ class BaseClient(Generic[_HttpxClientT]):
         store_path: str = "",
         follow_redirects: bool = True,
         max_retries: int = DEFAULT_MAX_RETRIES,
-        timeout: float = DEFAULT_TIMEOUT,
+        timeout: int = DEFAULT_TIMEOUT,
         custom_headers: Headers = {},
         auth_url: str | httpx.URL = "",
         interactive_auth=True,
@@ -207,7 +207,7 @@ class SyncAPIClient(BaseClient[httpx.Client]):
         store_path: str = "",
         follow_redirects: bool = True,
         max_retries: int = DEFAULT_MAX_RETRIES,
-        timeout: float = DEFAULT_TIMEOUT,
+        timeout: int = DEFAULT_TIMEOUT,
         custom_headers: Headers = {},
         http_client: httpx.Client | None = None,
         auth_url: str | httpx.URL = "",
@@ -411,7 +411,7 @@ class AsyncAPIClient(BaseClient[httpx.AsyncClient]):
         store_path: str = "",
         follow_redirects: bool = True,
         max_retries: int = DEFAULT_MAX_RETRIES,
-        timeout: float = DEFAULT_TIMEOUT,
+        timeout: int = DEFAULT_TIMEOUT,
         custom_headers: Headers = {},
         http_client: httpx.AsyncClient | None = None,
         auth_url: str | httpx.URL = "",
